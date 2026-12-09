@@ -15,12 +15,17 @@ module Counter::Verifyable
     # have no countable source of truth, so their stored value is authoritative.
     return true if definition.manual?
 
-    correct_value, current_value = verify
+    if new_record?
+      correct_value, current_value = verify
+      return true if correct_value == current_value && !existing_counter_row?
+    end
 
-    requires_recalculation = correct_value != current_value
-    update! value: correct_value if requires_recalculation
-
-    !requires_recalculation
+    with_lock do
+      correct_value, current_value = verify
+      requires_recalculation = correct_value != current_value
+      update!(value: correct_value) if requires_recalculation
+      !requires_recalculation
+    end
   end
 
   # Returns [correct_value, current_value]: the value recomputed from live

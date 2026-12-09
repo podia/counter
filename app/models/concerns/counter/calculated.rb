@@ -3,8 +3,12 @@ module Counter::Calculated
 
   included do
     def calculate!
-      new_value = calculate
-      update! value: new_value unless new_value.nil?
+      return if new_record? && calculate.nil?
+
+      with_lock do
+        new_value = calculate
+        update!(value: new_value) unless new_value.nil?
+      end
     end
 
     def calculate
