@@ -3,6 +3,8 @@ module Counter::Calculated
 
   included do
     def calculate!
+      # Avoid persisting a 0.0 row when dependent counters are missing; once
+      # locked, recompute so we write fresh values rather than stale ones.
       return if new_record? && calculate.nil?
 
       with_lock do

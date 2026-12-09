@@ -17,11 +17,14 @@ module Counter::Verifyable
 
     if new_record?
       correct_value, current_value = verify
+      return true if correct_value.nil?
       return true if correct_value == current_value && !existing_counter_row?
     end
 
     with_lock do
       correct_value, current_value = verify
+      return true if correct_value.nil?
+
       requires_recalculation = correct_value != current_value
       update!(value: correct_value) if requires_recalculation
       !requires_recalculation

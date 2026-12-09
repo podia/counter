@@ -4,16 +4,31 @@ module Counter::Definable
   extend ActiveSupport::Concern
 
   included do
-    def definition= definition
+    def definition=(definition)
+      @definition_key = definition_cache_key
       @definition = definition
     end
 
     # Fetch the definition for this counter
     def definition
-      @definition ||= resolve_definition
+      key = definition_cache_key
+      return @definition if defined?(@definition) && @definition_key == key
+
+      @definition_key = key
+      @definition = resolve_definition
+    end
+
+    def reload(*)
+      @definition = nil
+      @definition_key = nil
+      super
     end
 
     private
+
+    def definition_cache_key
+      [parent_type, parent_id, name]
+    end
 
     def resolve_definition
       return Counter::Definition.find_definition(name) if parent.nil?

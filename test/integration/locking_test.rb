@@ -1,4 +1,5 @@
 require "test_helper"
+require "minitest/mock"
 
 class LockingTest < ActiveSupport::TestCase
   test "lock! persists and locks an unpersisted counter when the row does not exist" do
@@ -64,6 +65,53 @@ class LockingTest < ActiveSupport::TestCase
     counter.value = 9
 
     assert_raises(RuntimeError) { counter.lock! }
+  end
+
+  test "lock! raises when locking a new counter with unpersisted non-identity changes" do
+    user = User.create!
+    counter = Counter::Value.new(parent: user, name: VisitsCounter.instance.record_name, value: 5)
+
+    error = assert_raises(RuntimeError) { counter.lock! }
+    assert_match(/unpersisted changes/, error.message)
+    assert_match(/"value"/, error.message)
+  end
+
+  test "lock! works on adapters without insert conflict targets or returning (such as MySQL)" do
+    user = User.create!
+    record_name = VisitsCounter.instance.record_name
+    counter = Counter::Value.new(parent: user, name: record_name)
+    inserted_with_options = nil
+
+    connection = Counter::Value.connection
+    connection.stub(:supports_insert_conflict_target?, false) do
+      connection.stub(:supports_insert_returning?, false) do
+        original_insert = Counter::Value.method(:insert)
+        Counter::Value.stub(:insert, ->(attributes, **options) {
+          inserted_with_options = options
+          original_insert.call(attributes, **options, returning: false)
+        }) do
+          counter.increment!(by: 2)
+        end
+      end
+    end
+
+    assert_equal({}, inserted_with_options)
+    assert_equal 2, user.visits_counter.value
+    assert_equal 1, Counter::Value.where(parent: user, name: record_name).count
+  end
+
+  test "lock! falls back to create! and RecordNotUnique rescue on adapters without duplicate skipping" do
+    user = User.create!
+    record_name = VisitsCounter.instance.record_name
+    Counter::Value.create!(parent: user, name: record_name, value: 5)
+    stale = Counter::Value.new(parent: user, name: record_name)
+
+    Counter::Value.connection.stub(:supports_insert_on_duplicate_skip?, false) do
+      stale.increment!(by: 3)
+    end
+
+    assert_equal 8, user.visits_counter.value
+    assert_equal 1, Counter::Value.where(parent: user, name: record_name).count
   end
 
   test "increment! preserves the existing value when initialized before a concurrent insert" do
@@ -142,6 +190,22 @@ class LockingTest < ActiveSupport::TestCase
     assert_no_difference "Counter::Value.count" do
       assert_equal true, user.products_counter.correct!
     end
+  end
+
+  test "correct! does not create a row or raise when a calculated counter is missing dependent counters" do
+    user = User.create!
+
+    assert_no_difference "Counter::Value.count" do
+      assert_equal true, user.conversion_rate.correct!
+    end
+  end
+
+  test "correct! does not raise when a persisted calculated counter is missing dependent counters" do
+    user = User.create!
+    rate = Counter::Value.create!(parent: user, name: ConversionRateCounter.instance.record_name, value: 12)
+
+    assert_equal true, rate.correct!
+    assert_equal 12, rate.reload.value
   end
 
   test "correct! heals an existing drifted row when initialized before a concurrent insert" do
