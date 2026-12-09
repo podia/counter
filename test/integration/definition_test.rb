@@ -32,6 +32,7 @@ class DefinitionTest < ActiveSupport::TestCase
     u = User.create!
     counter = u.counters.create! name: "user-products"
     assert_kind_of ProductCounter, counter.definition
+    assert_same counter.definition, counter.instance_variable_get(:@definition)
   end
 
   test "finds a counter" do

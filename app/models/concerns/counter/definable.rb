@@ -10,19 +10,23 @@ module Counter::Definable
 
     # Fetch the definition for this counter
     def definition
-      @definition ||= begin
-        if parent.nil?
-          # We don't have a parent, so we're a global counter
-          Counter::Definition.find_definition name
-        else
-          parent.class.ancestors.find do |ancestor|
-            return nil if ancestor == ApplicationRecord
-            next unless ancestor.respond_to?(:counter_configs)
-            config = ancestor.counter_configs.find { |c| c.record_name == name }
-            return config if config
-          end
-        end
+      @definition ||= resolve_definition
+    end
+
+    private
+
+    def resolve_definition
+      return Counter::Definition.find_definition(name) if parent.nil?
+
+      parent.class.ancestors.each do |ancestor|
+        return nil if ancestor == ApplicationRecord
+        next unless ancestor.respond_to?(:counter_configs)
+
+        config = ancestor.counter_configs.find { |c| c.record_name == name }
+        return config if config
       end
+
+      nil
     end
   end
 end
