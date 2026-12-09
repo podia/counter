@@ -50,7 +50,7 @@ module Counter::Locking
     loaded_parent = association(:parent).target if association(:parent).loaded?
 
     2.times do
-      row_id = ensure_counter_row_id
+      row_id = ensure_counter_row_id(lock)
       next unless row_id
 
       self.id = row_id
@@ -68,23 +68,15 @@ module Counter::Locking
       "under REPEATABLE READ or SERIALIZABLE isolation a concurrently inserted row may not be visible to this transaction"
   end
 
-  def ensure_counter_row_id
+  def ensure_counter_row_id(lock)
     inserted_id = self.class.with_connection do |connection|
-      if connection.supports_insert_on_duplicate_skip?
-        insert_options = {}
-        insert_options[:unique_by] = %i[parent_type parent_id name] if connection.supports_insert_conflict_target?
-        result = self.class.insert({parent_type:, parent_id:, name:, value: 0.0}, **insert_options)
-        result.rows.first&.first if connection.supports_insert_returning?
-      else
-        begin
-          self.class.create!(parent_type:, parent_id:, name:, value: 0.0).id
-        rescue ActiveRecord::RecordNotUnique
-          nil
-        end
-      end
+      insert_options = {}
+      insert_options[:unique_by] = %i[parent_type parent_id name] if connection.supports_insert_conflict_target?
+      result = self.class.insert({parent_type:, parent_id:, name:, value: 0.0}, **insert_options)
+      result.rows.first&.first if connection.supports_insert_returning?
     end
 
     inserted_id ||
-      self.class.uncached { self.class.unscoped.where(parent_type:, parent_id:, name:).pick(:id) }
+      self.class.uncached { self.class.unscoped.where(parent_type:, parent_id:, name:).lock(lock).pick(:id) }
   end
 end

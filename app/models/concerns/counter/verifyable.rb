@@ -7,6 +7,8 @@ module Counter::Verifyable
     return true if definition.manual?
 
     correct_value, current_value = verify
+    return true if correct_value.nil?
+
     correct_value == current_value
   end
 

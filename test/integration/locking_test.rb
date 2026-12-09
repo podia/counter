@@ -76,11 +76,12 @@ class LockingTest < ActiveSupport::TestCase
     assert_match(/"value"/, error.message)
   end
 
-  test "lock! works on adapters without insert conflict targets or returning (such as MySQL)" do
+  test "lock! works on adapters without insert conflict targets or returning (such as MySQL) using a locking lookup" do
     user = User.create!
     record_name = VisitsCounter.instance.record_name
     counter = Counter::Value.new(parent: user, name: record_name)
     inserted_with_options = nil
+    pick_lock_values = []
 
     connection = Counter::Value.connection
     connection.stub(:supports_insert_conflict_target?, false) do
@@ -90,27 +91,23 @@ class LockingTest < ActiveSupport::TestCase
           inserted_with_options = options
           original_insert.call(attributes, **options, returning: false)
         }) do
-          counter.increment!(by: 2)
+          original_pick = ActiveRecord::Calculations.instance_method(:pick)
+          ActiveRecord::Relation.define_method(:pick) do |*column_names|
+            pick_lock_values << lock_value if klass == Counter::Value
+            original_pick.bind_call(self, *column_names)
+          end
+          begin
+            counter.increment!(by: 2)
+          ensure
+            ActiveRecord::Relation.remove_method(:pick)
+          end
         end
       end
     end
 
     assert_equal({}, inserted_with_options)
+    assert_equal [true], pick_lock_values
     assert_equal 2, user.visits_counter.value
-    assert_equal 1, Counter::Value.where(parent: user, name: record_name).count
-  end
-
-  test "lock! falls back to create! and RecordNotUnique rescue on adapters without duplicate skipping" do
-    user = User.create!
-    record_name = VisitsCounter.instance.record_name
-    Counter::Value.create!(parent: user, name: record_name, value: 5)
-    stale = Counter::Value.new(parent: user, name: record_name)
-
-    Counter::Value.connection.stub(:supports_insert_on_duplicate_skip?, false) do
-      stale.increment!(by: 3)
-    end
-
-    assert_equal 8, user.visits_counter.value
     assert_equal 1, Counter::Value.where(parent: user, name: record_name).count
   end
 
@@ -192,18 +189,20 @@ class LockingTest < ActiveSupport::TestCase
     end
   end
 
-  test "correct! does not create a row or raise when a calculated counter is missing dependent counters" do
+  test "correct? and correct! agree and do not create a row when a calculated counter is missing dependent counters" do
     user = User.create!
 
     assert_no_difference "Counter::Value.count" do
+      assert_equal true, user.conversion_rate.correct?
       assert_equal true, user.conversion_rate.correct!
     end
   end
 
-  test "correct! does not raise when a persisted calculated counter is missing dependent counters" do
+  test "correct? and correct! agree and do not raise when a persisted calculated counter is missing dependent counters" do
     user = User.create!
     rate = Counter::Value.create!(parent: user, name: ConversionRateCounter.instance.record_name, value: 12)
 
+    assert_equal true, rate.correct?
     assert_equal true, rate.correct!
     assert_equal 12, rate.reload.value
   end

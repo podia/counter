@@ -18,12 +18,6 @@ module Counter::Definable
       @definition = resolve_definition
     end
 
-    def reload(*)
-      @definition = nil
-      @definition_key = nil
-      super
-    end
-
     private
 
     def definition_cache_key
